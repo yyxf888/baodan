@@ -1,0 +1,203 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>提交报单</title>
+<style>
+:root{--primary:#14b8b0;--primary-dark:#0f766e;--blue:#0ea5e9;--ink:#172033;--muted:#718096;--bg:#f4f7fb;--card:#fff;--line:#e7ecf3;--danger:#e11d48;--shadow:0 12px 32px rgba(15,23,42,.08)}
+*{box-sizing:border-box}
+html,body{margin:0;min-height:100%;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;background:var(--bg);color:var(--ink)}
+.wrap{max-width:720px;margin:0 auto;padding:20px 16px 60px}
+.head{text-align:center;padding:18px 0 22px}
+.head h1{margin:0;font-size:22px}.head p{margin:8px 0 0;color:var(--muted);font-size:13px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:18px;padding:20px;box-shadow:var(--shadow);margin-bottom:16px}
+.row{margin-bottom:14px}
+.row label{display:block;font-size:13px;font-weight:700;margin-bottom:7px}
+.row label .req{color:var(--danger)}
+input,select,textarea{width:100%;border:1px solid var(--line);border-radius:11px;padding:11px 12px;font-size:14px;background:#fff;outline:none}
+input:focus,select:focus,textarea:focus{border-color:var(--primary)}
+textarea{min-height:70px;resize:vertical}
+.prod{border:1px solid var(--line);border-radius:14px;padding:14px;margin-bottom:12px;background:#fff}
+.prod h3{margin:0 0 10px;font-size:15px}
+.prod .grid{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+@media(max-width:520px){.prod .grid{grid-template-columns:1fr}}
+.grid .full{grid-column:1/-1}
+.btn{border:0;border-radius:12px;padding:12px 18px;font-size:14px;font-weight:750;cursor:pointer}
+.btn-primary{background:linear-gradient(135deg,var(--primary),var(--blue));color:#fff;width:100%;box-shadow:0 8px 18px rgba(14,165,233,.22)}
+.btn-ghost{background:#edf8f7;color:var(--primary-dark)}
+.btn:disabled{opacity:.5;cursor:not-allowed}
+.add-prod{width:100%;border:1px dashed var(--primary);background:#fff;color:var(--primary-dark);border-radius:12px;padding:12px;font-weight:700;cursor:pointer;margin-top:6px}
+.msg{padding:12px 14px;border-radius:11px;font-size:13px;margin-bottom:14px;display:none}
+.msg.err{display:block;background:#fff1f2;color:var(--danger)}
+.msg.ok{display:block;background:#edf8f7;color:var(--primary-dark)}
+.hidden{display:none!important}
+.notice{text-align:center;color:var(--muted);font-size:12px;line-height:1.8}
+#success .big{font-size:38px;text-align:center;margin:8px 0}
+#success h2{text-align:center;margin:0 0 6px}
+#success .sum{text-align:center;font-size:15px;margin:6px 0 18px}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div id="formView">
+    <div class="head">
+      <h1>提交报单</h1>
+      <p id="subTitle">填写信息，提交后自动同步给链接提供方</p>
+    </div>
+    <div class="msg" id="msg"></div>
+    <div class="card">
+      <div class="row"><label>报单人 <span class="req">*</span></label><input id="reporter" placeholder="你的姓名/昵称"></div>
+      <div class="row"><label>手机号</label><input id="phone" placeholder="选填"></div>
+    </div>
+    <div id="products"></div>
+    <button class="add-prod" id="addProd" type="button">+ 添加一件商品</button>
+    <div class="row" style="margin-top:18px"><button class="btn btn-primary" id="submitBtn" type="button">确认提交</button></div>
+    <p class="notice">本页通过安全链接提交，数据仅发送给链接提供方。</p>
+  </div>
+  <div id="success" class="card hidden">
+    <div class="big">✓</div>
+    <h2>提交成功</h2>
+    <p class="sum" id="successSum"></p>
+    <button class="btn btn-ghost" id="againBtn" type="button">继续报单</button>
+  </div>
+  <div id="unavailable" class="card hidden">
+    <h2 id="unTitle" style="margin-top:0">链接不可用</h2>
+    <p id="unDesc" class="notice"></p>
+  </div>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.118.0/dist/umd/supabase.js"></script>
+<script>
+/* ===== 配置：改成你自己的 Supabase 项目 ===== */
+var SUPABASE_URL = 'https://xdytxcewodlqlqycfhvv.supabase.co';
+var SUPABASE_KEY = 'sb_publishable_ki3QH672JRtQWTF92EBo4A_RlESiTMb';
+/* ============================================ */
+
+var supa = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
+var reportToken = new URLSearchParams(location.search).get('token') || '';
+var cfg = null;
+var $ = function(id){ return document.getElementById(id); };
+
+function showMsg(text, ok){
+  var m = $('msg'); m.textContent = text; m.className = 'msg ' + (ok?'ok':'err');
+}
+function unavailable(title, desc){
+  $('formView').classList.add('hidden');
+  $('success').classList.add('hidden');
+  $('unavailable').classList.remove('hidden');
+  $('unTitle').textContent = title; $('unDesc').textContent = desc;
+}
+function fieldRequired(key){ return cfg && cfg.required && cfg.required[key] !== false; }
+function fieldHidden(key){ return cfg && cfg.hidden && cfg.hidden[key] === true; }
+
+function productCard(index){
+  var opts = (cfg && cfg.product_options) || [];
+  var allowOther = !cfg || cfg.allow_other_product !== false;
+  var optHtml = opts.map(function(o){ return '<option value="'+String(o).replace(/"/g,'&quot;')+'">'+String(o)+'</option>'; }).join('');
+  var html = '<div class="prod" data-i="'+index+'"><h3>商品 '+(index+1)+'</h3><div class="grid">'+
+    '<div class="full"><label>产品名称 <span class="req">*</span></label>'+
+      (allowOther
+        ? '<input class="pname" list="prodOpts'+index+'" placeholder="选择或输入产品"><datalist id="prodOpts'+index+'">'+optHtml+'</datalist>'
+        : '<select class="pname"><option value="">请选择</option>'+optHtml+'</select>')+
+    '</div>'+
+    '<div><label>下单价'+(fieldRequired('order_price')?' <span class="req">*</span>':'')+'</label><input class="punit" type="number" min="0" step="0.01" placeholder="0.00"></div>'+
+    '<div><label>数量 <span class="req">*</span></label><input class="pqty" type="number" min="1" step="1" value="1"></div>'+
+    (fieldHidden('order_no')?'':'<div><label>订单号'+(fieldRequired('order_no')?' <span class="req">*</span>':'')+'</label><input class="pno" placeholder="选填"></div>')+
+    (fieldHidden('logistics_no')?'':'<div><label>物流号'+(fieldRequired('logistics_no')?' <span class="req">*</span>':'')+'</label><input class="plog" placeholder="选填"></div>')+
+    (fieldHidden('receiver')?'':'<div class="full"><label>收件人'+(fieldRequired('receiver')?' <span class="req">*</span>':'')+'</label><input class="prec" placeholder="选填"></div>')+
+    '<div class="full"><label>备注</label><textarea class="pnote" placeholder="选填"></textarea></div>'+
+    '</div></div>';
+  return html;
+}
+function renderProducts(n){
+  var box = $('products'); box.innerHTML='';
+  for(var i=0;i<n;i++) box.insertAdjacentHTML('beforeend', productCard(i));
+}
+function collectProducts(){
+  var cards = [].slice.call(document.querySelectorAll('.prod'));
+  var out=[];
+  for(var i=0;i<cards.length;i++){
+    var c=cards[i];
+    var name=(c.querySelector('.pname').value||'').trim();
+    var qty=Math.floor(Number(c.querySelector('.pqty').value||1));
+    if(!name && !qty) continue;
+    out.push({
+      product:name,
+      unitPrice:c.querySelector('.punit')?c.querySelector('.punit').value:'',
+      quantity:qty>0?qty:1,
+      orderNo:c.querySelector('.pno')?c.querySelector('.pno').value:'',
+      logisticsNo:c.querySelector('.plog')?c.querySelector('.plog').value:'',
+      receiver:c.querySelector('.prec')?c.querySelector('.prec').value:'',
+      note:c.querySelector('.pnote')?c.querySelector('.pnote').value:''
+    });
+  }
+  return out;
+}
+
+async function init(){
+  if(!reportToken){ unavailable('报单链接无效','链接缺少专属 token，请向链接提供方重新获取。'); return; }
+  try{
+    var res = await supa.rpc('get_public_report_link_v232',{p_token:reportToken});
+    if(res.error) throw res.error;
+    var row = Array.isArray(res.data)?res.data[0]:res.data;
+    if(!row){ unavailable('报单链接已失效','该链接不存在或已更换，请向提供方重新获取。'); return; }
+    cfg = {
+      accept_new:!!row.accept_new,
+      product_options:(function(){try{return typeof row.product_options==='string'?JSON.parse(row.product_options):(row.product_options||[])}catch(e){return []}})(),
+      allow_other_product: row.allow_other_product!==false,
+      required:{
+        order_price: row.require_order_price!==false, quantity: row.require_quantity!==false,
+        order_no: row.require_order_no!==false, logistics_no: row.require_logistics_no!==false,
+        receiver: row.require_receiver!==false
+      },
+      hidden:{
+        order_price: row.hide_order_price===true, order_no: row.hide_order_no===true,
+        logistics_no: row.hide_logistics_no===true, receiver: row.hide_receiver===true
+      }
+    };
+    if(!cfg.accept_new){ unavailable('暂时停止接收报单','链接提供方已暂停新报单，请稍后再试。'); return; }
+    if(!cfg.product_options.length && !cfg.allow_other_product){ unavailable('暂时无法报单','提供方尚未设置可选产品。'); return; }
+    renderProducts(1);
+  }catch(err){
+    unavailable('无法读取报单链接','请检查网络，或确认数据库脚本已部署。');
+  }
+}
+
+$('addProd').addEventListener('click', function(){
+  var n = document.querySelectorAll('.prod').length;
+  if(n>=50) return;
+  $('products').insertAdjacentHTML('beforeend', productCard(n));
+});
+
+$('submitBtn').addEventListener('click', async function(){
+  showMsg('', true);
+  var reporter = $('reporter').value.trim();
+  if(!reporter){ showMsg('请填写报单人'); return; }
+  var orders = collectProducts();
+  if(!orders.length){ showMsg('请至少填写一件商品'); return; }
+  var btn=this; btn.disabled=true; btn.textContent='正在提交…';
+  try{
+    var res = await supa.rpc('submit_report_batch',{
+      p_token:reportToken, p_reporter:reporter, p_phone:$('phone').value.trim(),
+      p_payment_code_path:'', p_orders:orders
+    });
+    if(res.error) throw res.error;
+    var row=Array.isArray(res.data)?res.data[0]:res.data;
+    var total=orders.reduce(function(s,o){return s+(Number(o.unitPrice)||0)*(Number(o.quantity)||1)},0);
+    $('successSum').textContent = '共 '+(row&&row.inserted_count||orders.length)+' 笔订单 · 合计 ¥'+total.toFixed(2);
+    $('formView').classList.add('hidden'); $('success').classList.remove('hidden');
+  }catch(err){
+    showMsg('提交失败：'+((err&&err.message)||'请稍后重试'));
+  }finally{ btn.disabled=false; btn.textContent='确认提交'; }
+});
+
+$('againBtn').addEventListener('click', function(){
+  $('success').classList.add('hidden'); $('formView').classList.remove('hidden');
+  renderProducts(1);
+});
+
+init();
+</script>
+</body>
+</html>
